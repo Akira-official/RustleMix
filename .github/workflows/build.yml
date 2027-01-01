@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: package-windows
           path: RustleMix.exe
 
   # An older Ubuntu, so the program also runs on older systems.
@@ -75,7 +75,7 @@ jobs:
           cp target/release/rustlemix RustleMix-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: linux
+          name: package-linux
           path: RustleMix-linux-x86_64*
 
   # The app's own updater reads update.json, and downloads RustleMix.exe or
@@ -90,6 +90,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
+          pattern: package-*
           path: files
           merge-multiple: true
       - name: Publish
