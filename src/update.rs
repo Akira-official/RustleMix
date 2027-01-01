@@ -217,7 +217,20 @@ mod tests {
 
     #[test]
     #[ignore = "uses the internet"]
-    fn github_answers() {
-        println!("{:?}", check().unwrap());
+    fn the_published_version_installs_over_an_older_one() {
+        let newest = read(&get(LATEST, 2 << 20, |_| {}).unwrap(), "0.0.1").unwrap().unwrap();
+        println!("{newest:?}");
+        let folder = std::env::temp_dir().join("rustlemix-real-update");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join(ASSET);
+        std::fs::write(&exe, "old").unwrap();
+        let fresh = download(&newest, &exe, &AtomicU32::new(0)).unwrap();
+        swap(&exe, &fresh).unwrap();
+        assert_eq!(sha256(&std::fs::read(&exe).unwrap()), newest.sha256);
+        // The new program runs: with no RustleMix to wait for, this only tidies up.
+        let home = folder.join("settings");
+        assert!(system::quiet(&exe).args(["--guard", "4294967294"]).env("RUSTLEMIX_HOME", home).status().unwrap().success());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

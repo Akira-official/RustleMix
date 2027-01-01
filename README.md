@@ -36,8 +36,8 @@ Some features use free programs that you install yourself:
 
 ## On Linux
 
-RustleMix needs PipeWire or PulseAudio with `pactl` (the package `pulseaudio-utils`), and glibc 2.35
-or newer, such as Ubuntu 22.04 or Fedora 36. A few things differ from Windows:
+RustleMix needs PipeWire or PulseAudio with `pactl` (the package `pulseaudio-utils`), on X11 also
+`libxkbcommon-x11` (most desktops have it), and glibc 2.35 or newer, such as Ubuntu 22.04 or Fedora 36. A few things differ from Windows:
 
 - Clips and global hotkeys need an X11 session. Wayland does not let apps do either this way.
 - The Mixer sets each app's volume but cannot show how loud each app is.

@@ -22,5 +22,8 @@ cp "$here/rustlemix.png" "$icon"
 # Quoted, because a home folder can have spaces in its name.
 sed "s|^Exec=.*|Exec=\"$program\"|" "$here/rustlemix.desktop" > "$entry"
 command -v pactl >/dev/null || echo "RustleMix also needs pactl. Install the package pulseaudio-utils."
+if command -v ldconfig >/dev/null && ! ldconfig -p | grep -q libxkbcommon-x11; then
+    echo "On X11, RustleMix also needs libxkbcommon-x11 (on Ubuntu: libxkbcommon-x11-0)."
+fi
 command -v ffmpeg >/dev/null || echo "To record clips, install ffmpeg."
 echo "RustleMix is installed. Open it from your app menu, or run $program"

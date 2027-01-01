@@ -24,8 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
       - name: Install what the tests need
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config ffmpeg xvfb xdotool openbox wmctrl imagemagick libgl1-mesa-dri dbus pulseaudio-utils pipewire pipewire-pulse wireplumber
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config ffmpeg xvfb xdotool openbox wmctrl imagemagick libgl1-mesa-dri libxkbcommon-x11-0 dbus pulseaudio-utils pipewire pipewire-pulse wireplumber
       - run: cargo test --locked
       - run: cargo build --locked
       - name: Run the real app with PipeWire on a virtual screen
