@@ -3,11 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Diagnostics::ToolHelp::*;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::System::Threading::*;
-use windows::core::{HSTRING, PWSTR};
+
+use crate::system::{epic_manifests, process_paths, steam_root};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
@@ -18,30 +15,10 @@ pub struct Game {
 
 pub fn find_all() -> Vec<Game> {
     let mut games = steam_root().map(|r| steam(&r)).unwrap_or_default();
-    let data = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_default();
-    games.extend(epic(&data.join("Epic/EpicGamesLauncher/Data/Manifests")));
+    games.extend(epic(&epic_manifests()));
     games.sort_by_key(|g| g.name.to_lowercase());
     games.dedup_by(|a, b| a.folder == b.folder);
     games
-}
-
-fn steam_root() -> Option<PathBuf> {
-    let mut text = [0u16; 512];
-    let mut size = size_of_val(&text) as u32;
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from("Software\\Valve\\Steam"),
-            &HSTRING::from("SteamPath"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(text.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-        .ok()
-        .ok()?;
-    }
-    Some(String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]).into())
 }
 
 /// Values stored under `key` in Valve's `"key"  "value"` text format.
@@ -92,7 +69,7 @@ fn epic(manifests: &Path) -> Vec<Game> {
 }
 
 fn inside(exe: &Path, folder: &Path) -> bool {
-    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase().replace('/', "\\"));
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase().replace('\\', "/"));
     lower(exe).starts_with(lower(folder))
 }
 
@@ -100,30 +77,6 @@ fn inside(exe: &Path, folder: &Path) -> bool {
 pub fn running(games: &[Game]) -> Option<Game> {
     let paths = process_paths();
     games.iter().find(|g| paths.iter().any(|p| inside(p, &g.folder))).cloned()
-}
-
-fn process_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return paths;
-        };
-        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more {
-            if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
-                let mut text = [0u16; 1024];
-                let mut len = text.len() as u32;
-                if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(text.as_mut_ptr()), &mut len).is_ok() {
-                    paths.push(String::from_utf16_lossy(&text[..len as usize]).into());
-                }
-                let _ = CloseHandle(process);
-            }
-            more = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    paths
 }
 
 #[cfg(test)]

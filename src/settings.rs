@@ -1,4 +1,4 @@
-//! Saved settings, global hotkeys and the start-with-Windows switch.
+//! Saved settings, and global hotkeys.
 
 use crate::aim::{ReactionScore, Score};
 use crate::clips::ClipSettings;
@@ -6,16 +6,11 @@ use crate::dsp::Tone;
 use crate::games::Game;
 use crate::mixer::{MixPlan, Route};
 use crate::presets::{self, Strip};
+use crate::system;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::HSTRING;
 
 /// One processed channel. Empty device names mean the Windows default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,7 +95,7 @@ impl Default for Settings {
 
 pub fn settings_file() -> PathBuf {
     let base = std::env::var_os("RUSTLEMIX_HOME").map(PathBuf::from);
-    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("RustleMix"))
+    base.unwrap_or_else(system::settings_folder)
         .join("settings.json")
 }
 
@@ -188,104 +183,21 @@ impl Default for Hotkeys {
 pub struct HotkeyListener {
     pub pressed: Receiver<Action>,
     pub refused: Vec<char>,
-    thread: u32,
+    _keys: system::Keys,
 }
 
 impl HotkeyListener {
     pub fn start(keys: &Hotkeys, wake: impl Fn() + Send + 'static) -> HotkeyListener {
         let (send, pressed) = channel();
-        let (ready, started) = channel();
-        let keys = keys.clone();
-        std::thread::spawn(move || unsafe {
-            let mut refused = Vec::new();
-            for (action, key) in [
-                (Action::SaveClip, keys.save_clip),
-                (Action::ToggleRecording, keys.toggle_recording),
-                (Action::ToggleMic, keys.toggle_mic),
-            ] {
-                let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-                if keys.on && RegisterHotKey(None, action as i32, mods, key.to_ascii_uppercase() as u32).is_err() {
-                    refused.push(key);
-                }
-            }
-            let _ = ready.send((GetCurrentThreadId(), refused));
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                let action = match (msg.message, msg.wParam.0) {
-                    (WM_HOTKEY, 1) => Action::SaveClip,
-                    (WM_HOTKEY, 2) => Action::ToggleRecording,
-                    (WM_HOTKEY, 3) => Action::ToggleMic,
-                    _ => continue,
-                };
-                if send.send(action).is_err() {
-                    break;
-                }
-                wake();
-            }
-            for id in 1..=3 {
-                let _ = UnregisterHotKey(None, id);
-            }
+        let wanted = [(Action::SaveClip, keys.save_clip), (Action::ToggleRecording, keys.toggle_recording), (Action::ToggleMic, keys.toggle_mic)];
+        let wanted = if keys.on { wanted.to_vec() } else { vec![] };
+        let (keys, refused) = system::Keys::listen(wanted, move |action| {
+            let heard = send.send(action).is_ok();
+            wake();
+            heard
         });
-        let (thread, refused) = started.recv().unwrap_or_default();
-        HotkeyListener { pressed, refused, thread }
+        HotkeyListener { pressed, refused, _keys: keys }
     }
-}
-
-impl Drop for HotkeyListener {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
-        }
-    }
-}
-
-const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-const RUN_ONCE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
-
-pub fn starts_with_windows() -> bool {
-    unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), &HSTRING::from("RustleMix"), RRF_RT_REG_SZ, None, None, None)
-            .is_ok()
-    }
-}
-
-pub fn set_start_with_windows(on: bool) -> Result<(), String> {
-    run_entry(RUN_KEY, "--background", on)
-}
-
-/// Ask Windows to run the repair once at the next sign-in. This covers a
-/// power cut or restart while the outputs are changed.
-pub fn repair_after_restart(on: bool) -> Result<(), String> {
-    run_entry(RUN_ONCE_KEY, "--repair", on)
-}
-
-/// A second copy that waits for this one to end, then repairs the outputs.
-pub fn start_guard() {
-    static STARTED: std::sync::Once = std::sync::Once::new();
-    STARTED.call_once(guard);
-}
-
-fn guard() {
-    use std::os::windows::process::CommandExt;
-    const NO_WINDOW: u32 = 0x0800_0000;
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).args(["--guard", &std::process::id().to_string()]).creation_flags(NO_WINDOW).spawn();
-    }
-}
-
-fn run_entry(key: &str, argument: &str, on: bool) -> Result<(), String> {
-    let (key, name) = (HSTRING::from(key), HSTRING::from("RustleMix"));
-    let result = unsafe {
-        if on {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let text: Vec<u16> = format!("\"{}\" {argument}\0", exe.display()).encode_utf16().collect();
-            RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(text.as_ptr().cast()), (text.len() * 2) as u32)
-        } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name)
-        }
-    };
-    result.ok().map_err(|e| e.message())
 }
 
 #[cfg(test)]

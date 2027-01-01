@@ -2,11 +2,14 @@
 
 # RustleMix
 
-Game sound, a cleaner mic, screen clips and aim practice in one Windows app, written in Rust.
+Game sound, a cleaner mic, screen clips and aim practice in one app for Windows and Linux, written in Rust.
 
-**[Download the newest version](https://github.com/Akira-official/RustleMix/releases/latest/download/RustleMix.exe)**
-for Windows 10 or 11 (64-bit). It is a single file, so there is nothing to install: put it in a
-folder you can write to, and open it. Later versions arrive inside the app.
+| System | Download | Then |
+| --- | --- | --- |
+| Windows 10 or 11, 64-bit | [RustleMix.exe](https://github.com/Akira-official/RustleMix/releases/latest/download/RustleMix.exe) | Put it in a folder you can write to, and open it |
+| Linux, 64-bit | [RustleMix-linux-x86_64.tar.gz](https://github.com/Akira-official/RustleMix/releases/latest/download/RustleMix-linux-x86_64.tar.gz) | Unpack it and run `./install.sh`, or just run `./rustlemix` |
+
+Later versions arrive inside the app.
 
 ![The Sound page: presets and the equaliser on black woven cloth](docs/screens/sound.jpg)
 
@@ -26,10 +29,19 @@ folder you can write to, and open it. Later versions arrive inside the app.
 | Gear | Read-only list of connected devices |
 | Settings | Updates, colours, motion, hotkeys, clip folder, start with Windows |
 
-Two features use free programs that you install yourself:
+Some features use free programs that you install yourself:
 
-- **A RustleMix microphone for Discord** needs [VB-CABLE](https://vb-audio.com/Cable/).
+- **A RustleMix microphone for Discord** needs [VB-CABLE](https://vb-audio.com/Cable/) on Windows. Linux needs nothing extra.
 - **Clips** need [ffmpeg](https://ffmpeg.org/download.html) on your PATH.
+
+## On Linux
+
+RustleMix needs PipeWire or PulseAudio with `pactl` (the package `pulseaudio-utils`), and glibc 2.35
+or newer, such as Ubuntu 22.04 or Fedora 36. A few things differ from Windows:
+
+- Clips and global hotkeys need an X11 session. Wayland does not let apps do either this way.
+- The Mixer sets each app's volume but cannot show how loud each app is.
+- Only Steam games are found.
 
 ## Updates and privacy
 
@@ -39,7 +51,8 @@ lists for it. There are no accounts and no tracking, and your sound and clips st
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and the Visual Studio C++ build tools with the Windows SDK.
+You need [Rust](https://rustup.rs), plus the Visual Studio C++ build tools with the Windows SDK on
+Windows, or `libasound2-dev` and `pkg-config` on Linux.
 
     cargo build --release
     cargo test

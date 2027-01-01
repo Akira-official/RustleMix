@@ -1,6 +1,6 @@
 # RustleMix specification
 
-RustleMix is an original Windows desktop app in Rust for game audio, clips, aim
+RustleMix is an original desktop app for Windows and Linux, in Rust, for game audio, clips, aim
 practice and connected gear. SteelSeries GG 126.0.0 was studied to decide which
 jobs the app should do. No code, artwork, text, presets, device specification
 files, firmware or drivers from it are used or included here.
@@ -22,12 +22,25 @@ files, firmware or drivers from it are used or included here.
 | Games | Find installed games, link a Play preset to a game | Steam and Epic manifests, process watch |
 | Events | Local HTTP endpoint so games and scripts can trigger clips | Loopback only, JSON |
 | Gear | List connected HID devices | Read-only enumeration |
-| Updates | Find and install new versions | GitHub release list over WinHTTP, SHA-256 check, swap by renaming, then the new program waits for the old one to close (src/update.rs). The old file is kept until the new one opens |
+| Updates | Find and install new versions | A small `update.json` attached to each release, SHA-256 check, swap by renaming, then the new program waits for the old one to close (src/update.rs). The old file is kept until the new one opens |
 | Settings | Hotkeys, clip quality, storage folder, start with Windows | JSON file, HKCU Run key |
+
+## Windows and Linux
+
+Everything that differs sits behind the same names in `src/system/` (fonts, hotkeys,
+startup, downloads, screen capture) and `src/mixer/` (devices and volumes).
+
+| Job | Windows | Linux |
+| --- | --- | --- |
+| Volumes and devices | WASAPI sessions | `pactl`, which speaks to PulseAudio and PipeWire |
+| Virtual devices | Found if installed (VB-CABLE, Steam) | Made when RustleMix opens, removed when it closes or crashes |
+| Hotkeys | RegisterHotKey | X11 key grabs |
+| Screen clips | Desktop duplication through ffmpeg | X11 capture through ffmpeg |
+| Start at sign-in | Run key | Autostart entry |
 
 ## Deliberate limits
 
-- **No virtual audio devices.** Those need a signed kernel driver. Each
+- **No virtual audio devices on Windows.** Those need a signed kernel driver. Each
   channel therefore needs a source device separate from its output, such as a
   spare output or a virtual cable the user installs. Apps set to their own
   output in Windows bypass whole-computer sound.

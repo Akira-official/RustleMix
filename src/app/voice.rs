@@ -6,9 +6,9 @@ use super::look::*;
 use super::parts::*;
 use super::skin::strong;
 use crate::lab::Lab;
-use crate::mixer::{Device, Fader, Route};
+use crate::mixer::{Device, Fader, MIC_CABLE, MIC_SOURCE, Route};
 use crate::presets::Strip;
-use crate::settings;
+use crate::system::{self, Shown};
 use eframe::egui::{RichText, Sense, Ui, vec2};
 
 const CABLE_PAGE: &str = "https://vb-audio.com/Cable/";
@@ -46,6 +46,11 @@ pub fn find_cable(outputs: &[Device], inputs: &[Device]) -> Option<Cable> {
             Some(Cable { into: into.clone(), out: out.clone() })
         })
     };
+    // On Linux both ends are RustleMix's own.
+    let own = |list: &[Device], id: &str| list.iter().find(|d| d.id == id).cloned();
+    if let (Some(into), Some(out)) = (own(outputs, MIC_CABLE), own(inputs, MIC_SOURCE)) {
+        return Some(Cable { into, out });
+    }
     pair(&|d| driver(&d.name).contains("VB-Audio") && !d.name.contains("16"))
         .or_else(|| pair(&|d| d.is_sonar() && d.name.contains("Sonar - Microphone")))
 }
@@ -76,7 +81,7 @@ impl App {
         }
         let held = self.set.strips[&Strip::Mic].clone();
         let mic = real_mic(&self.inputs, &held.source, &self.now_in, &cable.out).ok_or("No microphone is connected.")?;
-        let mixer = self.mixer.as_ref().ok_or("Windows audio is not available.")?;
+        let mixer = self.mixer.as_ref().ok_or("The sound system is not available.")?;
         let lab = Lab::start(&mic.name, false, &cable.into.name, held.tone)?;
         if !cable.out.is_sonar() {
             // Show up as RustleMix in Discord and Windows. Not vital if refused.
@@ -89,13 +94,13 @@ impl App {
         let route = Route { carrier: cable.out.id.clone(), main: back(false), calls: back(true) };
         self.set.mic_route = Some(route.clone());
         self.set.save(&self.file).map_err(|e| format!("Not started, because settings could not be saved: {e}"))?;
-        let _ = settings::repair_after_restart(true);
-        settings::start_guard();
+        let _ = system::repair_after_restart(true);
+        system::start_guard();
         let switched = mixer.set_default(&cable.out.id, false).and_then(|()| mixer.set_default(&cable.out.id, true));
         if let Err(e) = switched {
             mixer.undo(true, &route);
             self.set.mic_route = None;
-            return Err(e.message());
+            return Err(e.shown());
         }
         self.labs.insert(Strip::Mic, lab);
         self.refresh_devices();
@@ -112,7 +117,7 @@ impl App {
             }
             self.labs.remove(&Strip::Mic);
             self.set.mic_route = None;
-            let _ = settings::repair_after_restart(self.set.route.is_some());
+            let _ = system::repair_after_restart(self.set.route.is_some());
             let _ = self.set.save(&self.file);
             self.refresh_devices();
         }
@@ -210,6 +215,9 @@ impl App {
                 }
             }
             match cable {
+                None if !cfg!(windows) => {
+                    ui.label(RichText::new(super::whole::NO_CABLES).color(berry()));
+                }
                 None => {
                     ui.label(RichText::new("No virtual microphone is installed, so other apps cannot hear RustleMix yet.").color(berry()));
                     get_cable(ui);

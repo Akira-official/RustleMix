@@ -19,6 +19,7 @@ use crate::lab::{self, Lab, MicCheck};
 use crate::mixer::{AppSession, Device, Fader, Mixer};
 use crate::presets::{self, Strip};
 use crate::settings::{self, Action, HotkeyListener, Settings};
+use crate::system;
 use crate::tune;
 use crate::update::Release;
 use eframe::egui::{self, Align, Align2, ComboBox, FontId, Layout, RichText, ScrollArea, Sense, Slider, Ui, vec2};
@@ -250,7 +251,7 @@ impl App {
             gear: list_gear(),
             events: None,
             hotkeys: listen(&set, ctx),
-            autorun: settings::starts_with_windows(),
+            autorun: system::starts_by_itself(),
             set,
         };
         if let Some(w) = warning {
@@ -260,6 +261,11 @@ impl App {
         // An earlier run may have ended before it could put the output back.
         if let Some(m) = &app.mixer {
             whole::undo_all(&mut app.set, m);
+            m.make_cables();
+            if cfg!(target_os = "linux") {
+                // Takes those devices away again if RustleMix crashes.
+                system::start_guard();
+            }
         }
         app.refresh_devices();
         if app.set.whole_on {
@@ -484,6 +490,9 @@ impl eframe::App for App {
         self.stop_whole();
         self.stop_voice();
         self.restore_levels();
+        if let Some(m) = &self.mixer {
+            m.drop_cables();
+        }
         let _ = self.set.save(&self.file);
     }
 }
@@ -959,12 +968,12 @@ impl App {
             if switch(ui, &mut self.set.motion, "Motion and mouse light").changed() {
                 skin::set_motion(ui.ctx(), self.set.motion);
             }
-            hint(ui, "Motion also stays off when Windows animations are switched off.");
+            hint(ui, format!("Motion also stays off when {} animations are switched off.", system::NAME));
         });
         card(ui, "Hotkeys", |ui| {
             let before = self.set.hotkeys.clone();
             let keys = &mut self.set.hotkeys;
-            switch(ui, &mut keys.on, "Use hotkeys everywhere in Windows");
+            switch(ui, &mut keys.on, &format!("Use hotkeys everywhere in {}", system::NAME));
             egui::Grid::new("keys").num_columns(2).spacing([20.0, 8.0]).show(ui, |ui| {
                 for (name, key) in [
                     ("Save clip", &mut keys.save_clip),
@@ -985,7 +994,8 @@ impl App {
             }
             if !self.hotkeys.refused.is_empty() {
                 let list: Vec<String> = self.hotkeys.refused.iter().map(char::to_string).collect();
-                let text = format!("Already taken by another program or used twice: {}", list.join(", "));
+                let text = if cfg!(target_os = "linux") { "Hotkeys need an X11 session, and keys no other program uses: {}" } else { "Already taken by another program or used twice: {}" };
+                let text = text.replace("{}", &list.join(", "));
                 ui.label(RichText::new(text).color(berry()));
             }
         });
@@ -1011,8 +1021,8 @@ impl App {
             }
         });
         card(ui, "Startup", |ui| {
-            if switch(ui, &mut self.autorun, "Open RustleMix when Windows starts").changed()
-                && let Err(e) = settings::set_start_with_windows(self.autorun)
+            if switch(ui, &mut self.autorun, &format!("Open RustleMix when {} starts", system::NAME)).changed()
+                && let Err(e) = system::set_starts_by_itself(self.autorun)
             {
                 self.autorun = !self.autorun;
                 self.say(e, true);
@@ -1043,9 +1053,7 @@ fn ago(when: std::time::SystemTime) -> String {
     }
 }
 
-fn open(path: &Path) {
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
-}
+use system::open;
 
 fn list_gear() -> Vec<(String, String, String)> {
     let Ok(api) = hidapi::HidApi::new() else { return vec![] };

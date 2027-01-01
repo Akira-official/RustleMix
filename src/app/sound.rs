@@ -7,6 +7,7 @@ use super::{App, arrive, open};
 use crate::dsp::{Shape, Tone};
 use crate::lab::{Lab, MicCheck, TestSound};
 use crate::mixer::{self, AppSession, Fader, Group, Mixer};
+use crate::system::{self, Shown};
 use crate::presets::{self, Strip};
 use crate::tune;
 use eframe::egui::{self, Align, Align2, Color32, ComboBox, FontId, Layout, RichText, Sense, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -50,14 +51,14 @@ impl App {
                 if channel(ui, "Main", ink(), &mut self.master, Some(peak))
                     && let Some(Err(e)) = self.mixer.as_ref().map(|m| m.set_master(self.master))
                 {
-                    self.say(e.message(), true);
+                    self.say(e.shown(), true);
                 }
                 if let Some(mut mic) = self.mic
                     && channel(ui, "Mic", strip_color(Strip::Mic), &mut mic, None)
                 {
                     self.mic = Some(mic);
                     if let Some(Err(e)) = self.mixer.as_ref().map(|m| m.set_mic(mic)) {
-                        self.say(e.message(), true);
+                        self.say(e.shown(), true);
                     }
                 }
                 ui.add_enabled_ui(self.set.mix.on, |ui| {
@@ -203,7 +204,7 @@ impl App {
     }
 
     fn route_card(&mut self, ui: &mut Ui, strip: Strip) {
-        let usual = format!("Windows default ({})", self.name_of(false));
+        let usual = format!("{} default ({})", system::NAME, self.name_of(false));
         card(ui, "Devices", |ui| {
             let live = self.labs.contains_key(&strip);
             ui.add_enabled_ui(!live, |ui| {
@@ -226,14 +227,18 @@ impl App {
                         }
                     }
                 }
-                if ui.key("Choose where each app plays").on_hover_text("Opens Windows settings").clicked() {
+                if cfg!(windows) && ui.key("Choose where each app plays").on_hover_text("Opens Windows settings").clicked() {
                     open(std::path::Path::new("ms-settings:apps-volume"));
                 }
                 if ui.key("Refresh").clicked() {
                     self.devices = self.device_lists();
                 }
             });
-            hint(ui, "Send the app to a spare or virtual output in Windows, then listen to that here. For everything at once, use Whole computer under Play.");
+            hint(ui, if cfg!(windows) {
+                "Send the app to a spare or virtual output in Windows, then listen to that here. For everything at once, use Whole computer under Play."
+            } else {
+                "In your sound settings or pavucontrol, send the app to RustleMix Talk, then listen to that here. For everything at once, use Whole computer under Play."
+            });
         });
     }
 

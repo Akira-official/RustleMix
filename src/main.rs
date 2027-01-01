@@ -14,6 +14,7 @@ mod mixer;
 mod presets;
 mod settings;
 mod studio;
+mod system;
 mod tune;
 mod update;
 
@@ -38,16 +39,6 @@ fn icon() -> eframe::egui::IconData {
     eframe::egui::IconData { rgba, width: SIZE as u32, height: SIZE as u32 }
 }
 
-/// Wait for another RustleMix to end, for at most `limit` milliseconds.
-fn wait_for(pid: u32, limit: u32) {
-    use windows::Win32::System::Threading::*;
-    unsafe {
-        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            WaitForSingleObject(process, limit);
-        }
-    }
-}
-
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -57,7 +48,7 @@ fn main() -> eframe::Result {
         }
         Some("--guard") => {
             if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
-                wait_for(pid, windows::Win32::System::Threading::INFINITE);
+                system::wait_for(pid, u32::MAX);
                 app::repair();
             }
             return Ok(());
@@ -65,7 +56,7 @@ fn main() -> eframe::Result {
         // An update just put this version in place of the one that is closing.
         Some("--after") => {
             if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
-                wait_for(pid, 30_000);
+                system::wait_for(pid, 30_000);
                 // Let the old version's guard finish before the sound moves again.
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }

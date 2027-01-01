@@ -2,6 +2,7 @@
 //! follows the mouse and brings the threads and edges out.
 
 use super::look::{ink, line, paper, shade};
+use crate::system;
 use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Id, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Ui,
     epaint::{RectShape, Shadow, Vertex},
@@ -28,18 +29,8 @@ thread_local!(static SKIN: RefCell<Option<Skin>> = const { RefCell::new(None) })
 static MOTION: AtomicBool = AtomicBool::new(true);
 static FONTS: AtomicBool = AtomicBool::new(false);
 
-/// Windows has its own switch for animations, and it always wins.
-fn windows_allows_motion() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
-    let mut on = windows::core::BOOL(1);
-    let read = unsafe {
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
-    };
-    read.is_err() || on.as_bool()
-}
-
 pub fn set_motion(ctx: &egui::Context, wanted: bool) {
-    let on = wanted && windows_allows_motion();
+    let on = wanted && system::allows_motion();
     MOTION.store(on, Ordering::Relaxed);
     ctx.all_styles_mut(|s| s.animation_time = if on { 0.14 } else { 0.0 });
 }
@@ -53,18 +44,14 @@ pub fn glide(ctx: &egui::Context, id: Id, to: f32, seconds: f32) -> f32 {
     ctx.animate_value_with_time(id, to, if motion() { seconds } else { 0.0 })
 }
 
-/// Fonts that come with Windows, so none are shipped.
+/// Uses fonts that come with the system, so none are shipped.
 pub fn fonts(ctx: &egui::Context) {
-    let folder = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
     let mut all = FontDefinitions::default();
     let spare = all.families[&FontFamily::Proportional].clone();
-    for (family, file) in [
-        (FontFamily::Proportional, "segoeui.ttf"),
-        (FontFamily::Name("strong".into()), "seguisb.ttf"),
-        (FontFamily::Name("display".into()), "bahnschrift.ttf"),
-    ] {
+    let families = [FontFamily::Proportional, FontFamily::Name("strong".into()), FontFamily::Name("display".into())];
+    for (family, files) in families.into_iter().zip(system::FONTS) {
         let mut list = spare.clone();
-        if let Ok(bytes) = std::fs::read(folder.join(file)) {
+        if let Some((file, bytes)) = files.iter().find_map(|f| Some((*f, system::font(f)?))) {
             let mut font = FontData::from_owned(bytes);
             if file == "bahnschrift.ttf" {
                 // Its digits sit high next to the other fonts.

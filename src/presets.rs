@@ -376,7 +376,7 @@ mod tests {
                 }
                 let loud = |s: &[f32]| {
                     let mut blocks = vec![];
-                    for b in s.chunks_exact(38_400) {
+                    for b in s.as_chunks::<38_400>().0 {
                         let mut m = crate::studio::Loudness::new(48_000.0, 100.0);
                         b.as_chunks::<2>().0.iter().for_each(|f| m.run(*f));
                         blocks.push(m.lufs());

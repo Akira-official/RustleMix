@@ -1,13 +1,13 @@
 //! Replay buffer. ffmpeg writes short segments in a loop; saving joins the
 //! newest ones without re-encoding.
 
-use crate::lab::{Resampler, to_stereo};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::lab::{self, Resampler, to_stereo};
+use crate::system;
+use cpal::traits::{DeviceTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -17,7 +17,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const SEGMENT_SECS: u32 = 2;
 const MIN_FREE_BYTES: u64 = 1 << 30;
 const SOUND_RATE: u32 = 48_000;
-const NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,7 +33,6 @@ pub struct ClipSettings {
 
 impl Default for ClipSettings {
     fn default() -> Self {
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
         ClipSettings {
             seconds: 30,
             fps: 30,
@@ -43,7 +41,7 @@ impl Default for ClipSettings {
             monitor: 0,
             sound: true,
             mic: false,
-            folder: home.join("Videos").join("RustleMix"),
+            folder: system::videos().join("RustleMix"),
         }
     }
 }
@@ -55,8 +53,8 @@ impl ClipSettings {
 }
 
 fn ffmpeg() -> Command {
-    let mut c = Command::new("ffmpeg");
-    c.creation_flags(NO_WINDOW).args(["-hide_banner", "-loglevel", "error", "-y"]);
+    let mut c = system::quiet("ffmpeg");
+    c.args(["-hide_banner", "-loglevel", "error", "-y"]);
     c
 }
 
@@ -81,12 +79,7 @@ fn pick_encoder() -> &'static str {
         .unwrap_or("libx264")
 }
 
-pub fn free_bytes(folder: &Path) -> Option<u64> {
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let mut free = 0;
-    unsafe { GetDiskFreeSpaceExW(&windows::core::HSTRING::from(folder), Some(&mut free), None, None).ok()? };
-    Some(free)
-}
+pub use crate::system::free_bytes;
 
 pub struct Recorder {
     child: Child,
@@ -100,6 +93,7 @@ pub struct Recorder {
 impl Recorder {
     /// Can take a moment while encoders are tested.
     pub fn start(settings: &ClipSettings) -> Result<Recorder, String> {
+        let screen = system::screen(settings.monitor, settings.fps)?;
         // A private folder per run, so clearing it can only remove our own segments.
         let buffer = settings.folder.join(format!(".buffer-{}", std::process::id()));
         fs::create_dir_all(&buffer).map_err(|e| format!("Cannot use the clip folder: {e}"))?;
@@ -118,10 +112,7 @@ impl Recorder {
             }
         }
         let mut c = ffmpeg();
-        c.args(["-f", "lavfi", "-i"]).arg(format!(
-            "ddagrab=output_idx={}:framerate={},hwdownload,format=bgra",
-            settings.monitor, settings.fps
-        ));
+        c.args(screen);
         if !feeds.is_empty() {
             c.args(["-thread_queue_size", "512", "-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i", "pipe:0"]);
             c.args(["-c:a", "aac", "-b:a", "160k"]);
@@ -221,24 +212,12 @@ struct Feed {
 }
 
 fn listen(mic: bool, peak: Arc<AtomicU32>) -> Option<(cpal::Stream, Feed)> {
-    let host = cpal::default_host();
-    let (device, cfg) = if mic {
-        let d = host.default_input_device()?;
-        let c = d.default_input_config().ok()?;
-        (d, c)
-    } else {
-        let d = host.default_output_device()?;
-        let c = d.default_output_config().ok()?;
-        (d, c)
-    };
-    if cfg.sample_format() != cpal::SampleFormat::F32 {
-        return None;
-    }
+    let (device, cfg) = lab::source("", !mic).ok()?;
     let queue = Queue::default();
-    let (q, channels, rate) = (queue.clone(), cfg.channels() as usize, cfg.sample_rate());
+    let (q, channels, rate) = (queue.clone(), cfg.channels as usize, cfg.sample_rate);
     let stream = device
         .build_input_stream(
-            cfg.config(),
+            cfg,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 if mic {
                     let loudest = data.iter().fold(f32::from_bits(peak.load(Ordering::Relaxed)), |m, v| m.max(v.abs()));

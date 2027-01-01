@@ -22,21 +22,59 @@ pub fn device_name(device: &cpal::Device) -> String {
 
 /// Names of (playback devices, microphones).
 pub fn device_names() -> (Vec<String>, Vec<String>) {
-    let host = cpal::default_host();
+    let host = host();
     let outputs = host.output_devices().map(|d| d.map(|d| device_name(&d)).collect()).unwrap_or_default();
     let inputs = host.input_devices().map(|d| d.map(|d| device_name(&d)).collect()).unwrap_or_default();
     (outputs, inputs)
 }
 
-/// An empty name means the Windows default.
+/// The sound system. On Linux, PulseAudio and PipeWire both answer to the same one.
+fn host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(host) = cpal::host_from_id(cpal::HostId::PulseAudio) {
+        return host;
+    }
+    cpal::default_host()
+}
+
+/// An empty name means the system default.
 fn find(name: &str, playback: bool) -> Option<cpal::Device> {
-    let host = cpal::default_host();
+    let host = host();
     match (name.is_empty(), playback) {
         (true, true) => host.default_output_device(),
         (true, false) => host.default_input_device(),
         (false, true) => host.output_devices().ok()?.find(|d| device_name(d) == name),
         (false, false) => host.input_devices().ok()?.find(|d| device_name(d) == name),
     }
+}
+
+/// Linux converts between formats itself and waits seconds unless told how
+/// much to send at once. Windows picks a good size, but its format must fit.
+fn shape(cfg: cpal::SupportedStreamConfig) -> Result<cpal::StreamConfig, String> {
+    if cfg!(target_os = "linux") {
+        let buffer_size = cpal::BufferSize::Fixed(cfg.sample_rate() / 100);
+        return Ok(cpal::StreamConfig { buffer_size, ..cfg.config() });
+    }
+    if cfg.sample_format() != cpal::SampleFormat::F32 {
+        return Err("This device uses a sample format RustleMix does not support yet.".into());
+    }
+    Ok(cfg.config())
+}
+
+/// A device to listen to: a microphone, or what an output is playing.
+pub fn source(name: &str, playback: bool) -> Result<(cpal::Device, cpal::StreamConfig), String> {
+    let device = find(name, playback).ok_or("The source device is not connected.")?;
+    #[cfg(target_os = "linux")]
+    if playback {
+        // An output is heard through its "monitor", which is listed as an input.
+        let monitor = device.id().map_err(text)?.id().to_owned() + ".monitor";
+        let heard = host().input_devices().ok().and_then(|mut all| all.find(|d| d.id().is_ok_and(|i| i.id() == monitor)));
+        let device = heard.ok_or("That output cannot be listened to.")?;
+        let cfg = shape(device.default_input_config().map_err(text)?)?;
+        return Ok((device, cfg));
+    }
+    let cfg = if playback { device.default_output_config() } else { device.default_input_config() }.map_err(text)?;
+    Ok((device, shape(cfg)?))
 }
 
 /// Fold any channel layout into stereo, keeping centre and surround sound.
@@ -85,20 +123,16 @@ fn text(e: cpal::Error) -> String {
 
 fn capture(
     device: &cpal::Device,
-    playback: bool,
+    cfg: cpal::StreamConfig,
     queue: Queue,
     limit_ms: usize,
     shared: Arc<Shared>,
 ) -> Result<(cpal::Stream, u32), String> {
-    let cfg = if playback { device.default_output_config() } else { device.default_input_config() }.map_err(text)?;
-    if cfg.sample_format() != cpal::SampleFormat::F32 {
-        return Err("The source device uses a sample format RustleMix does not support yet.".into());
-    }
-    let (channels, rate) = (cfg.channels() as usize, cfg.sample_rate());
+    let (channels, rate) = (cfg.channels as usize, cfg.sample_rate);
     let limit = rate as usize * limit_ms / 1000;
     let stream = device
         .build_input_stream(
-            cfg.config(),
+            cfg,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 let mut q = queue.lock().unwrap();
                 to_stereo(data, channels, |f| q.push_back(f));
@@ -132,19 +166,16 @@ fn playback(
     shared: Arc<Shared>,
     mut pull: impl FnMut(&mut Vec<f32>, usize, &mut Resampler) + Send + 'static,
 ) -> Result<cpal::Stream, String> {
-    let cfg = device.default_output_config().map_err(text)?;
-    if cfg.sample_format() != cpal::SampleFormat::F32 {
-        return Err("The output device uses a sample format RustleMix does not support yet.".into());
-    }
-    let channels = cfg.channels() as usize;
-    let mut resampler = Resampler::new(from_rate, cfg.sample_rate());
-    shared.rate.store(cfg.sample_rate(), Ordering::Relaxed);
-    let mut chain = Chain::new(shared.tone.lock().unwrap().clone(), cfg.sample_rate() as f32);
+    let cfg = shape(device.default_output_config().map_err(text)?)?;
+    let (channels, rate) = (cfg.channels as usize, cfg.sample_rate);
+    let mut resampler = Resampler::new(from_rate, rate);
+    shared.rate.store(rate, Ordering::Relaxed);
+    let mut chain = Chain::new(shared.tone.lock().unwrap().clone(), rate as f32);
     let mut block = Vec::new();
     let failing = shared.clone();
     let stream = device
         .build_output_stream(
-            cfg.config(),
+            cfg,
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 // Never wait on the window here; pick changes up next time.
                 if let Ok(t) = shared.tone.try_lock() {
@@ -196,6 +227,7 @@ impl Lab {
     /// `from_playback` means "listen to what that output device is playing".
     pub fn start(source: &str, from_playback: bool, output: &str, tone: Tone) -> Result<Lab, String> {
         let from = find(source, from_playback).ok_or("The source device is not connected.")?;
+        let (heard, cfg) = self::source(source, from_playback)?;
         let to = find(output, true).ok_or("The output device is not connected.")?;
         if from_playback && device_name(&from) == device_name(&to) {
             return Err("Pick two different devices. Using one for both would feed the sound back into itself.".into());
@@ -203,7 +235,7 @@ impl Lab {
         let shared = share(tone);
         let queue = Queue::default();
         // Keep at most 120 ms waiting so the delay cannot build up.
-        let (input, rate) = capture(&from, from_playback, queue.clone(), 120, shared.clone())?;
+        let (input, rate) = capture(&heard, cfg, queue.clone(), 120, shared.clone())?;
         let mut feed = Feed::new(rate);
         let count = shared.clone();
         let out = playback(&to, rate, shared.clone(), move |block, frames, resampler| {
@@ -312,9 +344,9 @@ pub struct MicCheck {
 
 impl MicCheck {
     pub fn start(source: &str) -> Result<MicCheck, String> {
-        let from = find(source, false).ok_or("The microphone is not connected.")?;
+        let (from, cfg) = self::source(source, false)?;
         let queue = Queue::default();
-        let (stream, rate) = capture(&from, false, queue.clone(), MIC_SECS as usize * 1000, share(Tone::default()))?;
+        let (stream, rate) = capture(&from, cfg, queue.clone(), MIC_SECS as usize * 1000, share(Tone::default()))?;
         Ok(MicCheck { _stream: stream, queue, rate, started: Instant::now() })
     }
 

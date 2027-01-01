@@ -5,10 +5,11 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 
 const run = (args) => execFileSync("cargo", args, { maxBuffer: 1 << 28, encoding: "utf8" });
-const target = "x86_64-pc-windows-msvc";
-const used = new Set(run(["tree", "--locked", "--target", target, "-e", "normal", "--prefix", "none", "-f", "{p}"])
-  .split("\n").map((l) => l.trim().split(" ").slice(0, 2).join(" ")).filter(Boolean));
-const { packages } = JSON.parse(run(["metadata", "--locked", "--format-version", "1", "--filter-platform", target]));
+const targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"];
+const used = new Set(targets.flatMap((target) => run(["tree", "--locked", "--target", target, "-e", "normal", "--prefix", "none", "-f", "{p}"])
+  .split("\n").map((l) => l.trim().split(" ").slice(0, 2).join(" ")).filter(Boolean)));
+const metadata = targets.flatMap((target) => JSON.parse(run(["metadata", "--locked", "--format-version", "1", "--filter-platform", target])).packages);
+const packages = [...new Map(metadata.map((p) => [p.id, p])).values()];
 const texts = new Map();
 const bare = [];
 for (const p of packages.sort((a, b) => a.name.localeCompare(b.name))) {

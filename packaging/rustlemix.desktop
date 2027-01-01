@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RustleMix
+Comment=Game sound, a cleaner mic, screen clips and aim practice
+Exec=rustlemix
+Icon=rustlemix
+Categories=AudioVideo;Audio;
+StartupWMClass=rustlemix

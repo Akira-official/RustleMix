@@ -8,7 +8,8 @@ use super::App;
 use super::look::*;
 use super::parts::*;
 use crate::lab::{self, Lab};
-use crate::mixer::{Device, Fader, Mixer, Route};
+use crate::mixer::{Device, Fader, Mixer, PLAY_CABLE, Route};
+use crate::system::{self, Shown};
 use crate::presets::Strip;
 use crate::settings::{self, Settings};
 use eframe::egui::{ComboBox, RichText, Ui};
@@ -22,6 +23,13 @@ pub(super) struct Live {
 }
 
 /// Put back whatever defaults an earlier run left changed.
+/// What to add so a turned-down carrier does not reach the sound tools quietly.
+fn boost(mixer: &Mixer, carrier: &str) -> f32 {
+    if mixer.carrier_fades() { -mixer.device_db(carrier).unwrap_or(0.0) } else { 0.0 }
+}
+
+pub(super) const NO_CABLES: &str = "RustleMix could not make its virtual devices. Install pulseaudio-utils, which provides pactl, then reopen RustleMix.";
+
 pub(super) fn undo_all(set: &mut Settings, mixer: &Mixer) {
     for (input, route) in [(false, set.route.take()), (true, set.mic_route.take())] {
         if let Some(route) = route {
@@ -35,14 +43,18 @@ pub(super) fn undo_all(set: &mut Settings, mixer: &Mixer) {
 pub fn repair() {
     let file = settings::settings_file();
     let (mut set, warning) = Settings::load(&file);
-    if warning.is_none()
-        && (set.route.is_some() || set.mic_route.is_some())
+    let moved = warning.is_none() && (set.route.is_some() || set.mic_route.is_some());
+    // On Linux there are always RustleMix's own devices to take away.
+    if (moved || cfg!(target_os = "linux"))
         && let Ok(mixer) = Mixer::new()
     {
-        undo_all(&mut set, &mixer);
-        let _ = set.save(&file);
+        if moved {
+            undo_all(&mut set, &mixer);
+            let _ = set.save(&file);
+        }
+        mixer.drop_cables();
     }
-    let _ = settings::repair_after_restart(false);
+    let _ = system::repair_after_restart(false);
 }
 
 impl App {
@@ -93,7 +105,7 @@ impl App {
             } else if live.is_none() && self.outputs.iter().any(|d| d.id == self.now_out && d.is_virtual()) {
                 ui.label(RichText::new("This output is virtual, so you will hear nothing. Pick your real headphones or speakers.").color(berry()));
             } else {
-                hint(ui, "These set the Windows default, so every app that follows it changes too.");
+                hint(ui, format!("These set the {} default, so every app that follows it changes too.", system::NAME));
             }
         });
     }
@@ -113,8 +125,8 @@ impl App {
         }
         let result = self.mixer.as_ref().map(|m| m.set_default(&device.id, false).and_then(|()| m.set_default(&device.id, true)));
         match result {
-            Some(Ok(())) => self.say(format!("Windows now uses {}.", device.name), false),
-            _ => self.say("Windows refused that device.", true),
+            Some(Ok(())) => self.say(format!("{} now uses {}.", system::NAME, device.name), false),
+            _ => self.say(format!("{} refused that device.", system::NAME), true),
         }
         self.refresh_devices();
         if !input && self.set.whole_on {
@@ -133,12 +145,13 @@ impl App {
         };
         let target = target.ok_or("Choose your real headphones or speakers under Output device first.")?;
         let free = |d: &&Device| d.is_virtual() && !d.is_sonar() && d.id != target.id;
-        // Keep VB-CABLE free for the microphone when there is another choice.
-        let cable = |d: &&Device| d.name.contains("VB-Audio");
-        let carrier = (self.outputs.iter().filter(free).find(|d| !cable(d)))
+        // Keep the microphone's cable free for it when there is another choice.
+        let cable = |d: &&Device| d.is_cable();
+        let carrier = (self.outputs.iter().find(|d| d.id == PLAY_CABLE))
+            .or_else(|| self.outputs.iter().filter(free).find(|d| !cable(d)))
             .or_else(|| self.outputs.iter().filter(free).find(|d| cable(d) && !self.set.mic_on))
             .ok_or(
-            "This needs a spare virtual output, such as Steam Streaming Speakers or the free VB-CABLE. None is installed.",
+            if cfg!(windows) { "This needs a spare virtual output, such as Steam Streaming Speakers or the free VB-CABLE. None is installed." } else { NO_CABLES },
         )?;
         Ok((target.clone(), carrier.clone()))
     }
@@ -153,26 +166,26 @@ impl App {
 
     fn try_whole(&mut self) -> Result<(), String> {
         let (target, carrier) = self.plan_whole()?;
-        let mixer = self.mixer.as_ref().ok_or("Windows audio is not available.")?;
+        let mixer = self.mixer.as_ref().ok_or("The sound system is not available.")?;
         // Go back to the output being listened to. The earlier default may be a
         // virtual one or an empty socket, which would leave the user in silence.
         let route = Route { carrier: carrier.id.clone(), main: target.id.clone(), calls: target.id.clone() };
-        let level = mixer.device_level(&target.id).map_err(|e| e.message())?;
-        mixer.set_device_level(&carrier.id, level).map_err(|e| e.message())?;
+        let level = mixer.device_level(&target.id).map_err(|e| e.shown())?;
+        mixer.set_device_level(&carrier.id, level).map_err(|e| e.shown())?;
         let lab = Lab::start(&carrier.name, true, &target.name, self.set.strips[&Strip::Play].tone.clone())?;
-        lab.set_boost(-mixer.device_db(&carrier.id).unwrap_or(0.0));
+        lab.set_boost(boost(mixer, &carrier.id));
 
         // Save the way back before changing anything in Windows.
         self.set.route = Some(route.clone());
         self.set.whole_on = true;
         self.set.save(&self.file).map_err(|e| format!("Not started, because settings could not be saved: {e}"))?;
-        let _ = settings::repair_after_restart(true);
-        settings::start_guard();
+        let _ = system::repair_after_restart(true);
+        system::start_guard();
         let switched = mixer.set_default(&carrier.id, false).and_then(|()| mixer.set_default(&carrier.id, true));
         if let Err(e) = switched {
             mixer.undo(false, &route);
             self.set.route = None;
-            return Err(e.message());
+            return Err(e.shown());
         }
         self.labs.insert(Strip::Play, lab);
         self.live = Some(Live { route, target, level });
@@ -189,7 +202,7 @@ impl App {
             }
             self.labs.remove(&Strip::Play);
             self.set.route = None;
-            let _ = settings::repair_after_restart(self.set.mic_route.is_some());
+            let _ = system::repair_after_restart(self.set.mic_route.is_some());
             let _ = self.set.save(&self.file);
             self.refresh_devices();
         }
@@ -231,7 +244,7 @@ impl App {
                 return;
             }
             self.set.whole_on = false;
-            self.say("Whole-computer sound is off, because another output was chosen in Windows.", false);
+            self.say("Whole-computer sound is off, because another output was chosen outside RustleMix.", false);
             return;
         }
         // Volume keys act on the carrier. Copy them to the real output, and
@@ -241,7 +254,7 @@ impl App {
             && level != live.level
         {
             live.level = level;
-            lab.set_boost(-m.device_db(&live.route.carrier).unwrap_or(0.0));
+            lab.set_boost(boost(m, &live.route.carrier));
             let _ = m.set_device_level(&live.target.id, level);
         }
     }
@@ -257,7 +270,7 @@ impl App {
                 // Leave exactly the room the button needs, so the row ends at the card edge.
                 let button = if live { Key::new("Turn off") } else { primary("Turn on for everything") };
                 let room = button.width(ui) + ui.spacing().item_spacing.x;
-                combo(ui, "whole-output", ui.available_width() - room, held, &format!("Windows default ({})", self.now_name), &real);
+                combo(ui, "whole-output", ui.available_width() - room, held, &format!("{} default ({})", system::NAME, self.now_name), &real);
                 if *held != before && live {
                     self.stop_whole();
                     self.start_whole();
