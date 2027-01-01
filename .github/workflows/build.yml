@@ -13,8 +13,10 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup update stable --no-self-update && rustup default stable
+      - name: Install ffmpeg for the clip tests
+        run: choco install ffmpeg -y --no-progress
       - run: cargo test --locked
 
   # A tag such as v1.2.3 builds the program and publishes it. The app's own
@@ -26,7 +28,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup update stable --no-self-update && rustup default stable
       - name: Check the version
         shell: pwsh
