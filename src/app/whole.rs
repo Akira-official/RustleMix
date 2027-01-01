@@ -40,7 +40,7 @@ pub(super) fn undo_all(set: &mut Settings, mixer: &Mixer) {
 
 /// Put the outputs back if an earlier run could not. Used at start-up, by the
 /// guard process, and once after Windows restarts.
-pub fn repair() {
+pub fn repair(closed: Option<u32>) {
     let file = settings::settings_file();
     let (mut set, warning) = Settings::load(&file);
     let moved = warning.is_none() && (set.route.is_some() || set.mic_route.is_some());
@@ -48,6 +48,10 @@ pub fn repair() {
     if (moved || cfg!(target_os = "linux"))
         && let Ok(mixer) = Mixer::new()
     {
+        // Reopened already? Then the sound belongs to the new copy.
+        if closed.is_some_and(|pid| !mixer.drop_cables_of(pid)) {
+            return;
+        }
         if moved {
             undo_all(&mut set, &mixer);
             let _ = set.save(&file);

@@ -46,6 +46,10 @@ impl Mixer {
 
     pub fn drop_cables(&self) {}
 
+    pub fn drop_cables_of(&self, _pid: u32) -> bool {
+        true
+    }
+
     /// Whether a virtual output's own volume also turns down what is captured from it.
     pub fn carrier_fades(&self) -> bool {
         true

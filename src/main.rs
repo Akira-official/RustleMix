@@ -43,13 +43,13 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--repair") => {
-            app::repair();
+            app::repair(None);
             return Ok(());
         }
         Some("--guard") => {
             if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
                 system::wait_for(pid, u32::MAX);
-                app::repair();
+                app::repair(Some(pid));
             }
             return Ok(());
         }

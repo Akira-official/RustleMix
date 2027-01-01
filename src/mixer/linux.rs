@@ -57,6 +57,11 @@ pub struct Mixer {
     greeted: RefCell<HashSet<u64>>,
 }
 
+/// Written on each device, to tell one copy's from another's.
+fn made_by(pid: u32) -> String {
+    format!("rustlemix.pid={pid}")
+}
+
 fn pactl(args: &[&str]) -> Result<String> {
     let out = system::quiet("pactl").env("LC_ALL", "C.UTF-8").args(args).output().map_err(|_| "pactl was not found. Install pulseaudio-utils.")?;
     if out.status.success() {
@@ -177,26 +182,41 @@ impl Mixer {
         self.drop_cables();
         // PipeWire can hand over the sound before the volume is applied;
         // PulseAudio cannot, and `carrier_fades` says so.
+        let mine = made_by(std::process::id());
         let sink = |id: &str, name: &str| {
-            let (id, looks) = (format!("sink_name={id}"), format!("sink_properties=\"device.description='{name}' monitor.channel-volumes=false\""));
+            let (id, looks) = (format!("sink_name={id}"), format!("sink_properties=\"device.description='{name}' monitor.channel-volumes=false {mine}\""));
             let _ = pactl(&["load-module", "module-null-sink", &id, "rate=48000", "channels=2", &looks]);
         };
         sink(PLAY_CABLE, "RustleMix Play");
         sink(TALK_CABLE, "RustleMix Talk");
         sink(MIC_CABLE, "RustleMix Mic input");
-        let _ = pactl(&["load-module", "module-remap-source", &format!("source_name={MIC_SOURCE}"), &format!("master={MIC_CABLE}.monitor"), "source_properties=device.description=RustleMix"]);
+        let _ = pactl(&["load-module", "module-remap-source", &format!("source_name={MIC_SOURCE}"), &format!("master={MIC_CABLE}.monitor"), &format!("source_properties=\"device.description=RustleMix {mine}\"")]);
         let _ = refresh(&self.state);
     }
 
     /// Remove only the devices RustleMix made.
     pub fn drop_cables(&self) {
-        let Ok(modules) = pactl(&["list", "short", "modules"]) else { return };
+        self.drop_made(|_| true);
+    }
+
+    /// Remove what one copy of RustleMix left behind. Returns false if a newer
+    /// copy is open and has devices of its own.
+    pub fn drop_cables_of(&self, pid: u32) -> bool {
+        let mark = made_by(pid) + "\"";
+        self.drop_made(|line| line.contains(&mark)) == 0
+    }
+
+    /// Returns how many of RustleMix's devices were kept.
+    fn drop_made(&self, wanted: impl Fn(&str) -> bool) -> usize {
+        let Ok(modules) = pactl(&["list", "short", "modules"]) else { return 0 };
         let ours = |line: &&str| line.split_whitespace().any(|w| matches!(w.split_once('='), Some(("sink_name" | "source_name", v)) if [PLAY_CABLE, TALK_CABLE, MIC_CABLE, MIC_SOURCE].contains(&v)));
         // The microphone reads from a sink, so the newest goes first.
-        for line in modules.lines().filter(ours).collect::<Vec<_>>().into_iter().rev() {
+        let (gone, kept): (Vec<_>, Vec<_>) = modules.lines().filter(ours).partition(|l| wanted(l));
+        for line in gone.into_iter().rev() {
             let _ = pactl(&["unload-module", line.split_whitespace().next().unwrap_or_default()]);
         }
         let _ = refresh(&self.state);
+        kept.len()
     }
 
     /// Whether a virtual output's own volume also turns down what is captured from it.
@@ -429,6 +449,8 @@ mod tests {
         let before = (mixer.default_id(false, false), mixer.default_id(true, false));
         println!("server: PipeWire={} defaults={before:?}", mixer.state().pipewire);
         mixer.make_cables();
+        // The helper of an older copy must leave these alone.
+        assert!(!mixer.drop_cables_of(1) && mixer.list(true).iter().any(|d| d.id == MIC_SOURCE));
         let names = |input| mixer.list(input).into_iter().map(|d| d.name).collect::<Vec<_>>();
         println!("outputs {:?} inputs {:?}", names(false), names(true));
         assert!(mixer.list(false).iter().any(|d| d.id == PLAY_CABLE && d.is_virtual()));
