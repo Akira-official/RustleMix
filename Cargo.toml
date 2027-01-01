@@ -1,0 +1,27 @@
+[package]
+name = "rustlemix"
+version = "1.0.0"
+edition = "2024"
+description = "Game audio, voice clean-up, clips and aim practice for Windows"
+license = "Apache-2.0"
+repository = "https://github.com/Akira-official/RustleMix"
+readme = "README.md"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+cpal = { version = "0.18", features = ["realtime"] }
+hidapi = "2.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 1
+[profile.release]
+lto = "thin"
+strip = true
