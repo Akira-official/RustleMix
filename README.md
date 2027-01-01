@@ -11,6 +11,10 @@ Game sound, a cleaner mic, screen clips and aim practice in one app for Windows 
 
 Later versions arrive inside the app.
 
+**Want your RustleMix voice in Discord on Windows?** Also install the free VB-CABLE:
+**[Download VB-CABLE](https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip)**
+([official page](https://vb-audio.com/Cable/)), then follow [the steps below](#use-the-rustlemix-mic-in-discord).
+
 ![The Sound page: presets and the equaliser on black woven cloth](docs/screens/sound.jpg)
 
 > Windows may show "Windows protected your PC" the first time, because the program has no paid
@@ -31,8 +35,24 @@ Later versions arrive inside the app.
 
 Some features use free programs that you install yourself:
 
-- **A RustleMix microphone for Discord** needs [VB-CABLE](https://vb-audio.com/Cable/) on Windows. Linux needs nothing extra.
+- **A RustleMix microphone for Discord** needs [VB-CABLE](#use-the-rustlemix-mic-in-discord) on Windows. Linux needs nothing extra.
 - **Clips** need [ffmpeg](https://ffmpeg.org/download.html) on your PATH.
+
+## Use the RustleMix mic in Discord
+
+On Windows, install VB-CABLE first. On Linux, start at step 4.
+
+1. [Download VB-CABLE](https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip) and
+   unpack the whole zip.
+2. Right-click `VBCABLE_Setup_x64.exe`, choose **Run as administrator**, then click **Install Driver**.
+3. Restart the computer. If your sound is gone afterwards, choose your speakers or headphones again
+   as the output device in Windows.
+4. In RustleMix, open **Sound > Mic**, pick your real microphone, and click **Turn on my mic**.
+5. In Discord, open **Settings > Voice & Video** and set **Input Device** to **RustleMix**. Turn off
+   Discord's own **Noise Suppression**, because RustleMix already does that.
+
+Keep RustleMix open while you talk. VB-CABLE is made by [VB-Audio](https://vb-audio.com/Cable/) and is
+not part of RustleMix. It is donationware, so please support them if you find it useful.
 
 ## On Linux
 
